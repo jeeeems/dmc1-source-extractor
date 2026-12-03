@@ -39,6 +39,8 @@ To scan more images, do the procedure again for each image. You can also give mo
 | `--force` | Scans an image again. Without this option, slackscan does not scan an image that is already in the workspace. slackscan uses the SHA-1 value to identify an image. |
 | `--skip-ext EXT` | Sets the file extensions that slackscan does not scan. The default is `.pss` (movie files). The workspace keeps this setting. |
 
+A symbol file can also contain the local variable names of each function, with the columns `function`, `file` and `local`. slackscan uses these names only for a fragment that has no other evidence. This repository does not contain such a file.
+
 The file `data/dmc1_trial2_symbols.csv` contains the names of the functions and data, their source file names, and their linkage (global or static). The data comes from the debug data of Devil May Cry Trial 2 (Japan).
 
 ### Make the output again
@@ -87,7 +89,8 @@ slackscan uses this data to find the source file of each C fragment, in this seq
 1. The banners in the fragment, for example `End of "x.c"` or `"x.c" Programming by`.
 2. The functions and tables that the fragment defines. slackscan finds these names in the linker maps from all the scanned images and in the symbol files.
 3. The static symbols that the fragment uses. A static symbol is visible only in its own file. slackscan uses this data only when steps 1 and 2 give no result, because some static symbols moved to different files between builds.
-4. The names of the functions. For example, the name `Pl_damage_em08_00` points to the file `em08.c`.
+4. The local variable names in the fragment, if a symbol file contains local variable names. slackscan compares them with the local variable names of each function. A file must match clearly better than all other files.
+5. The names of the functions. For example, the name `Pl_damage_em08_00` points to the file `em08.c`.
 
 The evidence can change from one source file to a different source file in one fragment. In this condition, slackscan divides the fragment at the last sector boundary before the change.
 

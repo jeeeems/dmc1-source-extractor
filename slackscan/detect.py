@@ -37,6 +37,15 @@ END_MARK = re.compile(
     rb'(?:[Ee]nd\s+[Oo]f\s+"?([\w.]+\.(?:c|h|cpp|s|dsm))"?'
     rb'|"([\w.]+\.(?:c|h|cpp|s|dsm))"\s+[Ee]nd\s+[Oo]f\s+[Ff]ile)')
 BANNER = re.compile(rb'"([\w.]+\.(?:c|h|cpp|s|dsm))"\s+Programming\b', re.I)
+# weaker file names in headers: a comment that opens with a quoted file
+# name ('/*\t"emsets01.c"\t...'), or a 'file:  stat_itm.c' header line
+NAME_LINE = re.compile(
+    rb'(?:/\*[ \t]*"([\w.]+\.(?:c|h|cpp|s|dsm))"[ \t]*\*/'
+    rb'|^[ \t*]*file:[ \t]+([\w.]+\.(?:c|h|cpp|s|dsm))\b)', re.I | re.M)
+# include guard of a header: '#ifndef _R310_H' -> r310.h
+GUARD = re.compile(rb'^#ifndef[ \t]+_{1,2}(\w+?)_H_?\b', re.M)
+# message-script control codes (@R, @P(0), @E(0) ...)
+SCRIPT_CODE = re.compile(rb'@[A-Z](?:\(\d+\))?')
 
 
 @dataclass
@@ -110,9 +119,15 @@ def classify(blob: bytes, lines: list) -> tuple[str, int]:
     struct_ev = (blob.count(b';') + blob.count(b'{') + blob.count(b'#define')
                  + blob.count(b'#include'))
     nonblank = [l for l in lines if l.strip()]
-    if not nonblank or not is_human(blob):
+    # a file marker vouches for text that is mostly numbers (float tables)
+    marked = bool(END_MARK.search(blob) or BANNER.search(blob))
+    if not nonblank or not (marked or is_human(blob)):
         return '', score
+    if len(SCRIPT_CODE.findall(blob)) >= max(5, len(nonblank) // 4):
+        return 'text', score
     if score >= 8 and struct_ev >= 3:
+        return 'c-source', score
+    if marked and struct_ev >= 2:
         return 'c-source', score
     if len(nonblank) >= 4:
         return 'text', score

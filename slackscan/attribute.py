@@ -60,6 +60,7 @@ class SymbolIndex:
         self.files = defaultdict(Counter)     # symbol -> Counter(file)
         self.addr = {}                        # symbol -> int address
         self.local = defaultdict(set)         # static symbol -> {file}
+        self.func_locals = defaultdict(set)   # (function, file) -> {local}
 
     def add(self, symbol: str, file: str, address=None, weight=1,
             local=False):
@@ -103,6 +104,14 @@ class SymbolIndex:
             fc = cols.get('file') or cols.get('source')
             ac = cols.get('address') or cols.get('addr')
             lc = cols.get('linkage') or cols.get('binding')
+            if 'local' in cols and 'function' in cols and fc:
+                # debug-info locals: function,file,local
+                for r in rd:
+                    f = norm_file(r[fc])
+                    if GAME_FILE.match(f) and r[cols['local']]:
+                        self.func_locals[(r[cols['function']], f)].add(
+                            r[cols['local']])
+                return
             if not sc or not fc:
                 raise ValueError(f'{path}: needs symbol/name and file columns')
             for r in rd:
@@ -160,6 +169,52 @@ class SymbolIndex:
 
 
 IDENT = re.compile(rb'\b[A-Za-z_]\w{4,}\b')
+ANY_IDENT = re.compile(rb'\b[A-Za-z_]\w*\b')
+COMMENT = re.compile(rb'/\*.*?\*/|//[^\n]*', re.S)
+
+
+def locals_vote(raw: bytes, index: SymbolIndex):
+    """(file, function, score, names) for the function whose debug-info
+    local/parameter names best match the identifiers used in raw, or None.
+    Names are weighted by rarity across files (IDF); the best file must
+    beat every other file clearly, so code cloned between files votes
+    for neither."""
+    import math
+    fl = index.func_locals
+    if not fl:
+        return None
+    cache = index.__dict__.setdefault('_lidf', {})
+    if not cache:
+        df = defaultdict(set)
+        for (fn, f), names in fl.items():
+            for n in names:
+                df[n].add(f)
+        nf = len({f for _, f in fl})
+        for n, fs in df.items():
+            cache[n] = math.log(nf / len(fs))
+    code = COMMENT.sub(b' ', raw)
+    ids = {m.group().decode('latin-1') for m in ANY_IDENT.finditer(code)}
+    # (globals are not filtered: a name used as a local anywhere counts)
+    best = {}                                         # file -> (score, fn, hits)
+    for (fn, f), names in fl.items():
+        hits = ids & names
+        if len(hits) < 3:
+            continue
+        sc = sum(cache[n] for n in hits)
+        if sc > best.get(f, (0,))[0]:
+            best[f] = (sc, fn, hits)
+    if not best:
+        return None
+    ranked = sorted(best.items(), key=lambda kv: -kv[1][0])
+    f, (sc, fn, hits) = ranked[0]
+    second = ranked[1][1][0] if len(ranked) > 1 else 0.0
+    rare = [n for n in hits if cache[n] >= LOCAL_RARE]
+    if sc < LOCAL_MIN or len(rare) < 2 or sc < LOCAL_MARGIN * second:
+        return None
+    return f, fn, sc, sorted(hits)
+
+
+LOCAL_MIN, LOCAL_MARGIN, LOCAL_RARE = 12.0, 1.3, 2.0
 
 
 def _line_starts(raw: bytes) -> list[int]:
@@ -172,7 +227,7 @@ def _line_starts(raw: bytes) -> list[int]:
 
 def _evidence(raw: bytes, index: SymbolIndex):
     """Ordered (byte position, file, kind) votes inside a fragment."""
-    from .detect import BANNER, END_MARK
+    from .detect import BANNER, END_MARK, GUARD, NAME_LINE
     votes = []
     starts = _line_starts(raw)
     stems = index.stems()
@@ -200,8 +255,41 @@ def _evidence(raw: bytes, index: SymbolIndex):
     for m in BANNER.finditer(raw):
         votes.append((m.start(), m.group(1).decode('ascii', 'replace'),
                       'banner'))
+    for m in NAME_LINE.finditer(raw):
+        votes.append((m.start(), (m.group(1) or m.group(2)).decode(
+            'ascii', 'replace'), 'banner'))
+    for m in GUARD.finditer(raw):
+        votes.append((m.start(), m.group(1).decode('ascii', 'replace')
+                      .lower() + '.h', 'guard'))
     votes.sort()
-    return votes
+    return _enclosed(votes)
+
+
+def _enclosed(votes):
+    """A banner for X and a later end marker for X, with no other marker
+    between, enclose one file: drop the symbol votes inside. (A header's
+    static tables are attributed to the .c file that includes it, and a
+    copied template can keep a stale banner name; the block is still one
+    file.)"""
+    marks = [(i, v) for i, v in enumerate(votes)
+             if v[2] in ('banner', 'end-marker')]
+    drop, rename = set(), {}
+    for (i, a), (j, b) in zip(marks, marks[1:]):
+        if a[2] == 'banner' and b[2] == 'end-marker' \
+                and a[1].lower() == b[1].lower():
+            inside = range(i + 1, j)
+            guards = {votes[k][1] for k in inside if votes[k][2] == 'guard'}
+            if len(guards) == 1 and a[1].lower().endswith('.h'):
+                # the include guard names the header; the banner of a
+                # copied template can be stale (r31b.h banner on r310.h)
+                rename[i] = rename[j] = guards.pop()
+            drop.update(inside)
+    out = []
+    for k, v in enumerate(votes):
+        if k in drop or v[2] == 'guard':
+            continue
+        out.append((v[0], rename[k], v[2]) if k in rename else v)
+    return out
 
 
 WEIGHT = {'sym': 2, 'ref': 1, 'name': 1}
@@ -216,6 +304,12 @@ def segments(raw: bytes, file_offset: int, index: SymbolIndex,
     the last sector boundary (in disc-file offsets) before the new side's
     first vote — slack switches between deleted files at sector seams."""
     votes = _evidence(raw, index)
+    if not votes:
+        # last resort: a function body with no definitions, markers or
+        # statics -- match its local/parameter names to debug info
+        lv = locals_vote(raw, index)
+        if lv:
+            votes = [(0, lv[0], 'local')]
     # tiers: definitions and markers can split a fragment;
     # static uses, then module-prefix names, only place one that has
     # nothing better (statics moved between files across builds)
