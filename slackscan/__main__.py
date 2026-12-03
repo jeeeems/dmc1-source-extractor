@@ -12,29 +12,31 @@ from .workspace import Workspace
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog='slackscan',
-        description='Recover leftover text from disc-image slack and '
-                    'combine findings across images.')
+        description='Find text in the unused space of disc image files. '
+                    'Combine the results of all scanned images.')
     sub = ap.add_subparsers(dest='cmd', required=True)
 
-    sc = sub.add_parser('scan', help='scan one or more images (.iso, or a '
-                                     '.zip holding one) into the workspace')
+    sc = sub.add_parser('scan', help='Scan one or more images (.iso, or .zip with one .iso). '
+                                     'Add the results to the workspace.')
     sc.add_argument('images', nargs='+', type=Path)
-    rb = sub.add_parser('rebuild', help='regenerate combined sources and '
-                                        'reports from the catalog')
+    rb = sub.add_parser('rebuild', help='Make all the output again from the '
+                                        'workspace data. Do not scan again.')
     for p in (sc, rb):
         p.add_argument('-w', '--workspace', type=Path,
                        default=Path('slackscan-workspace'),
-                       help='workspace directory (default: '
-                            './slackscan-workspace); keep it private')
+                       help='Workspace directory. The default is '
+                            './slackscan-workspace. Do not publish it.')
         p.add_argument('--symbols', type=Path, action='append', default=[],
-                       help='CSV with symbol/name + file columns (optional '
-                            'address) to help attribution; remembered by '
-                            'the workspace (repeatable)')
+                       help='CSV file with symbol names and source file '
+                            'names. The workspace keeps this setting. You '
+                            'can use this option more than one time.')
     sc.add_argument('--force', action='store_true',
-                    help='rescan an image already in the workspace')
+                    help='Scan an image again if it is already in the '
+                         'workspace.')
     sc.add_argument('--skip-ext', action='append', default=None,
-                    help='file extensions not to scan (default: .pss); '
-                         'remembered by the workspace')
+                    help='File extension that slackscan does not scan. '
+                         'The default is .pss. The workspace keeps this '
+                         'setting.')
     args = ap.parse_args(argv)
 
     ws = Workspace(args.workspace)
