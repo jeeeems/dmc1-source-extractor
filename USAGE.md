@@ -24,6 +24,8 @@ The workspace contains recovered source code that is the property of other perso
    python3 -m slackscan scan "Devil May Cry (USA).iso" --symbols data/dmc1_trial2_symbols.csv
    ```
 
+   The `--symbols` option is optional. The file `data/dmc1_trial2_symbols.csv` is in this repository. You do not have to supply a symbol file. Without this option, slackscan uses only the linker maps that it finds on the discs.
+
 5. Read the report. The command shows the path of the report when it is complete.
 
 To scan more images, do the procedure again for each image. You can also give more than one image in one command.
