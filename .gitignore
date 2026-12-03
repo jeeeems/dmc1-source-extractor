@@ -1,0 +1,8 @@
+# workspaces hold recovered third-party source: never commit them
+slackscan-workspace/
+*workspace*/
+# disc images
+*.iso
+*.zip
+__pycache__/
+*.pyc
