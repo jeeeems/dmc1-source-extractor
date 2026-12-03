@@ -39,7 +39,7 @@ To scan more images, do the procedure again for each image. You can also give mo
 | `--force` | Scans an image again. Without this option, slackscan does not scan an image that is already in the workspace. slackscan uses the SHA-1 value to identify an image. |
 | `--skip-ext EXT` | Sets the file extensions that slackscan does not scan. The default is `.pss` (movie files). The workspace keeps this setting. |
 
-The file `data/dmc1_trial2_symbols.csv` contains the function names and source file names from the debug data of Devil May Cry Trial 2 (Japan).
+The file `data/dmc1_trial2_symbols.csv` contains the names of the functions and data, their source file names, and their linkage (global or static). The data comes from the debug data of Devil May Cry Trial 2 (Japan).
 
 ### Make the output again
 
@@ -80,13 +80,14 @@ slackscan does these steps for each image:
 5. It puts each text sequence into one class: C source, linker map (table or tree format), or other text.
 6. It examines all the bytes that are not in a file. It identifies the ISO9660 and UDF structures and does not report them.
 
-When a file is mostly text, it is a usual text file on the disc. slackscan shows the name of the file in the report, but does not keep its text.
+When a file starts with text and is mostly text, it is a usual text file on the disc. slackscan shows the name of the file in the report, but does not keep its text. slackscan keeps the text that it finds after the end of the file content.
 
 slackscan uses this data to find the source file of each C fragment, in this sequence:
 
 1. The banners in the fragment, for example `End of "x.c"` or `"x.c" Programming by`.
 2. The functions and tables that the fragment defines. slackscan finds these names in the linker maps from all the scanned images and in the symbol files.
-3. The names of the functions. For example, the name `Pl_damage_em08_00` points to the file `em08.c`.
+3. The static symbols that the fragment uses. A static symbol is visible only in its own file. slackscan uses this data only when steps 1 and 2 give no result, because some static symbols moved to different files between builds.
+4. The names of the functions. For example, the name `Pl_damage_em08_00` points to the file `em08.c`.
 
 The evidence can change from one source file to a different source file in one fragment. In this condition, slackscan divides the fragment at the last sector boundary before the change.
 
