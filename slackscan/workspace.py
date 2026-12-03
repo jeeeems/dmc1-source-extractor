@@ -36,6 +36,22 @@ DEFAULT_SKIP_EXT = ['.pss']
 TEXT_FILE_SHARE = 0.5
 
 
+def _own_text_end(found, size) -> int:
+    """If the file itself is text (text from its first bytes, covering most
+    of it), the offset where its own text ends, rounded up to the next
+    sector. Else 0. Fragments past this point are slack leftovers."""
+    if not found or not size or found[0].offset > 16:
+        return 0
+    end = found[0].offset + len(found[0].raw)
+    for fr in found[1:]:
+        if fr.offset - end > 64:
+            break
+        end = fr.offset + len(fr.raw)
+    if end < TEXT_FILE_SHARE * size:
+        return 0
+    return -(-end // 2048) * 2048
+
+
 def safe(s: str) -> str:
     return re.sub(r'[^\w.\-]+', '_', s).strip('_') or 'x'
 
@@ -108,13 +124,14 @@ class Workspace:
                         entry['binsigs'].append(
                             {'file': fi.path, 'offset': off, 'sig': sig})
                     found = detect.find_fragments(fi.path, data)
-                    if found and fi.size and sum(len(f.raw) for f in found) \
-                            >= TEXT_FILE_SHARE * fi.size:
-                        # an ordinary text file on the disc, not leftovers
+                    own_end = _own_text_end(found, fi.size)
+                    if own_end:
+                        # an ordinary text file on the disc: its own text is
+                        # not a leftover, but slack after it can hold some
                         entry['text_files'].append(fi.path)
-                        continue
                     for fr in found:
-                        self._store(iid, fr, entry)
+                        if fr.offset >= own_end:
+                            self._store(iid, fr, entry)
                 log('  checking bytes outside files ...')
                 stats, residue = scan_outside(iso)
                 entry['outside'] = {'stats': stats, 'residue': [
@@ -179,7 +196,8 @@ class Workspace:
                     idx.add(r['symbol'], r['file'], int(r['address'], 16))
             elif f['cls'] == 'map-tree':
                 for r in detect.parse_tree(self.frag_raw(fid)):
-                    idx.add(r['symbol'], r['file'])
+                    idx.add(r['symbol'], r['file'],
+                            local=r['binding'] == 'local')
         return idx
 
     def rebuild(self, log=print):
